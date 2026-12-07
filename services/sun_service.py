@@ -7,6 +7,7 @@ from database.models import User
 from .uv_service import UVService
 from .weather_api_service import weather_api_service, get_temp_pressure_conditions
 from .astro_utils import calculate_apparent_altitude, calculate_horizon_refraction, round_to_second
+from .astro_constants import SUN_MOON_ANGULAR_RADIUS_DEG
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +166,7 @@ class SunService:
             # Calculate horizon with atmospheric refraction
             horizon = calculate_horizon_refraction(conditions_def['temperature_C'], conditions_def['pressure_mbar'])
 
-            f = almanac.risings_and_settings(self.eph, self.sun, topos, horizon_degrees = horizon, radius_degrees = 16.0/60.0)
+            f = almanac.risings_and_settings(self.eph, self.sun, topos, horizon_degrees = horizon, radius_degrees = SUN_MOON_ANGULAR_RADIUS_DEG)
 
             f.step_days = 0.001
 
@@ -222,9 +223,8 @@ class SunService:
             # Calculate the geometric horizon threshold
             horizon_refraction_standard = calculate_horizon_refraction(temp_c_def, pressure_def)
 
-            SUN_RADIUS = 16.0 / 60.0
             # Geometric altitude threshold for the event
-            geometric_alt_threshold = horizon_refraction_standard - SUN_RADIUS
+            geometric_alt_threshold = horizon_refraction_standard - SUN_MOON_ANGULAR_RADIUS_DEG
 
             return {
                 'altitude': round(alt_apparent_deg, 1),

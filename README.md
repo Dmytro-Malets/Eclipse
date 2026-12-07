@@ -1,7 +1,7 @@
 # Eclipse
 
 [![GitHub Release](https://img.shields.io/github/v/release/Dmytro-Malets/Eclipse?color=orange&label=release)](https://github.com/Dmytro-Malets/Eclipse/releases)
-[![License](https://img.shields.io/badge/license-MIT-green)](https://github.com/Dmytro-Malets/Eclipse/blob/main/LICENSE)
+[![License](https://img.shields.io/github/license/Dmytro-Malets/Eclipse)](https://github.com/Dmytro-Malets/Eclipse/blob/main/LICENSE)
 
 **Eclipse** - your personal astronomy assistant in Telegram. The bot provides up-to-date information about celestial objects, space weather, ISS, and much more based on your location.
 
@@ -187,3 +187,11 @@
    - Production: logs are stored in `/var/log/bot/app.log` with rotation
 
 5. **Ephemeris Files:** On first run, Skyfield will automatically download necessary ephemeris files (e.g., `de421.bsp`, ~16 MB). This may take some time.
+
+## License
+
+Copyright (C) 2025-2026 Dmytro Malets
+
+Eclipse is licensed under the GNU General Public License v3.0 or later. See the LICENSE file.
+
+The Moon brightness model is ported from Stellarium (Planet::getVMagnitude), which is licensed under GPL-2.0-or-later. It combines Russell (1916), Krisciunas & Schaefer (1991) and Agrawal (2016).

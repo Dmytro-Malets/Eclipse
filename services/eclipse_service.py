@@ -7,6 +7,7 @@ from skyfield import eclipselib
 from database.models import User
 from .weather_api_service import get_temp_pressure_conditions
 from .astro_utils import calculate_apparent_altitude, calculate_horizon_refraction
+from .astro_constants import SUN_MOON_ANGULAR_RADIUS_DEG
 
 logger = logging.getLogger(__name__)
 
@@ -265,9 +266,7 @@ class EclipseService:
                 # Calculate accurate apparent altitude
                 alt_apparent_deg = calculate_apparent_altitude(geom_alt.degrees, temp_c, pressure)
 
-                MOON_RADIUS = 16.0 / 60.0
-
-                is_visible = geom_alt.degrees > horizon_refraction_threshold - MOON_RADIUS
+                is_visible = geom_alt.degrees > horizon_refraction_threshold - SUN_MOON_ANGULAR_RADIUS_DEG
 
                 eclipses.append({
                     'eclipse_type': eclipse_type,

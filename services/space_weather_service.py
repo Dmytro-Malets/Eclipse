@@ -5,6 +5,7 @@ from skyfield.api import load, wgs84, utc
 from database.models import User
 from .weather_api_service import weather_api_service, get_temp_pressure_conditions
 from .astro_utils import calculate_apparent_altitude
+from .astro_constants import EARTH_MEAN_RADIUS_KM
 
 logger = logging.getLogger(__name__)
 
@@ -434,7 +435,7 @@ class SpaceWeatherService:
     @staticmethod
     def get_haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
         # Calculates the distance between two points on Earth (Haversine formula)
-        R = 6371.0  # Earth's radius in km
+        R = EARTH_MEAN_RADIUS_KM
 
         lat1_rad = math.radians(lat1)
         lon1_rad = math.radians(lon1)

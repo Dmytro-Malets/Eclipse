@@ -7,6 +7,7 @@ from skyfield.magnitudelib import planetary_magnitude
 from database.models import User
 from .weather_api_service import weather_api_service, get_temp_pressure_conditions
 from .astro_utils import calculate_apparent_altitude, calculate_horizon_refraction
+from .astro_constants import SUN_MOON_ANGULAR_RADIUS_DEG
 
 logger = logging.getLogger(__name__)
 
@@ -115,10 +116,8 @@ class NightSkyService:
             # Calculate the geometric horizon threshold
             horizon_refraction_standard = calculate_horizon_refraction(temp_c_def, pressure_def)
 
-            SUN_MOON_RADIUS = 16.0 / 60.0
-
             if name in ('Sun', 'Moon'):
-                is_visible = geom_alt.degrees > horizon_refraction_standard - SUN_MOON_RADIUS
+                is_visible = geom_alt.degrees > horizon_refraction_standard - SUN_MOON_ANGULAR_RADIUS_DEG
             else:
                 is_visible = geom_alt.degrees > horizon_refraction_standard
 

@@ -1,3 +1,18 @@
+# Copyright (C) 2025-2026 Dmytro Malets
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 import asyncio, logging, pytz, io
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -11,6 +26,7 @@ from skyfield import almanac
 from database.models import User
 from .weather_api_service import weather_api_service, get_temp_pressure_conditions
 from .astro_utils import calculate_apparent_altitude, calculate_horizon_refraction, round_to_second
+from .astro_constants import *
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +91,7 @@ class MoonService:
             distance = self._get_moon_distance(observer, target_datetime)
 
             # Calculate moon's apparent magnitude
-            magnitude = self._calculate_moon_magnitude(observer, target_datetime)
+            magnitude = self._calculate_moon_magnitude(observer, target_datetime, moon_phase['is_waxing'])
 
             # Get moonrise and moonset times
             moonrise_moonset = self._calculate_moonrise_moonset(user, target_date, tz)
@@ -303,9 +319,8 @@ class MoonService:
             # Calculate the geometric horizon threshold
             horizon_refraction_standard = calculate_horizon_refraction(temp_c_def, pressure_def)
 
-            MOON_RADIUS = 16.0 / 60.0
             # Geometric altitude threshold for the event
-            geometric_alt_threshold = horizon_refraction_standard - MOON_RADIUS
+            geometric_alt_threshold = horizon_refraction_standard - SUN_MOON_ANGULAR_RADIUS_DEG
 
             return {
                 'altitude': round(alt_apparent_deg, 1),
@@ -326,9 +341,8 @@ class MoonService:
             moon_obs = observer.at(t).observe(moon)
             distance_to_center_km = moon_obs.distance().km
 
-            MOON_MEAN_RADIUS_KM = 1737.4
-            distance_km = distance_to_center_km - MOON_MEAN_RADIUS_KM
-            distance_miles = distance_km * 0.621371
+            distance_km = distance_to_center_km - MOON_RADIUS_KM
+            distance_miles = distance_km * KM_TO_MILES
 
             return {
                 'km': round(distance_km, 0),
@@ -339,7 +353,8 @@ class MoonService:
             logger.error(f"Error calculating moon distance: {e}")
             return {'km': 0, 'miles': 0}
 
-    def _calculate_moon_magnitude(self, observer, target_datetime: datetime) -> float:
+    def _calculate_moon_magnitude(self, observer, target_datetime: datetime, is_waxing: bool) -> float:
+        # Moon brightness model ported from Stellarium (GPL-2.0-or-later), see astro_constants.py
         try:
             t = self.ts.from_datetime(target_datetime.astimezone(utc))
 
@@ -348,34 +363,45 @@ class MoonService:
             distance_km = moon_obs.distance().km
 
             # Topocentric phase angle alpha (Sun-Moon-Observer): 0° = full Moon, 180° = new Moon
-            alpha_deg = abs(float(moon_obs.phase_angle(self.sun).degrees))
+            alpha_deg = float(moon_obs.phase_angle(self.sun).degrees)
 
-            # Sun-Moon distance in AU (the Moon's distance from the light source)
-            sun_moon_au = self.sun.at(t).observe(self.moon).distance().au
+            # Signed phase angle: the two halves of the lunar disc have different albedo,
+            # so waxing (negative) and waning (positive) phases use different polynomials
+            if is_waxing:
+                signed_alpha = -alpha_deg
+                coeffs = MOON_PHASE_COEFFS_WAXING
+            else:
+                signed_alpha = alpha_deg
+                coeffs = MOON_PHASE_COEFFS_WANING
 
-            # Mean distance Earth-Moon in km
-            mean_distance_km = 384400.0
+            # Magnitude of the sunlit part at mean distance (Russell 1916 curve)
+            phase_magnitude = np.polyval(coeffs, signed_alpha) + MOON_PHASE_ZERO_POINT
 
-            # Distance correction using inverse square law for brightness
-            # Factor of 5 comes from magnitude scale: Δm = 5 × log₁₀(d/d₀)
-            distance_correction = 5 * np.log10(distance_km / mean_distance_km)
+            # Opposition surge (Krisciunas-Schaefer 1991): extra brightness at small phase angles
+            # The flux multiplier is 1.35 at alpha = 0 and fades out near 7°
+            surge = max(1.0, 1.35 - 2.865 * np.radians(alpha_deg))
 
-            # Sun-Moon distance correction: the Moon is dimmer when farther from the Sun
-            # Reference distance is 1 AU, so d₀ = 1 and the term is simply 5 × log₁₀(r)
-            sun_distance_correction = 5 * np.log10(sun_moon_au)
+            # Flux of the sunlit part relative to a 0 mag object:
+            # 10^(-0.4 m) converts magnitude to flux, the inverse square law scales it from the mean
+            # to the actual observer-Moon distance (same as Δm = 5 × log₁₀(d/d₀) in magnitudes)
+            lit_flux = 10 ** (-0.4 * phase_magnitude) * surge * (MEAN_MOON_DISTANCE_KM / distance_km) ** 2
 
-            # Base magnitude for full moon at mean distance (r = 1 AU)
-            base_magnitude = -12.74
+            # Earthshine: geometric dilution (R/d)² of the Earth's disc seen from the Moon and of the Moon's disc seen from the Earth
+            earth_fraction = (EARTH_EQUATORIAL_RADIUS_KM / distance_km) ** 2
+            moon_fraction = (MOON_RADIUS_KM / distance_km) ** 2
 
-            # Empirical phase correction formula for lunar magnitude
-            # Linear term (0.026|α|) accounts for the basic dimming with phase angle
-            # Quartic term (4×10^-9 α^4) accounts for the steep dimming at large phase angles
-            phase_correction = 0.026 * alpha_deg + 4.0e-9 * (alpha_deg ** 4)
+            # Light the Earth reflects towards the Moon, then the share of it the Moon reflects back
+            earth_light = SOLAR_ILLUMINANCE_LUX * EARTH_ALBEDO * earth_fraction
+            full_earthshine = earth_light * MOON_ALBEDO * moon_fraction
 
-            # Final apparent magnitude
-            magnitude = base_magnitude + phase_correction + distance_correction + sun_distance_correction
+            # The Earth seen from the Moon is "full" at new Moon and "new" at full Moon
+            earthshine_phase = 0.5 * (1.0 - np.cos(np.radians(alpha_deg)))
+            earthshine_flux = full_earthshine * earthshine_phase / ZERO_MAG_ILLUMINANCE_LUX
 
-            return round(magnitude, 2)
+            # Final apparent magnitude from the total flux
+            magnitude = -2.5 * np.log10(lit_flux + earthshine_flux)
+
+            return round(float(magnitude), 2)
 
         except Exception as e:
             logger.error(f"Error calculating moon magnitude: {e}")
@@ -400,7 +426,7 @@ class MoonService:
             # Calculate horizon with atmospheric refraction
             horizon = calculate_horizon_refraction(conditions_def['temperature_C'], conditions_def['pressure_mbar'])
 
-            f = almanac.risings_and_settings(self.eph, self.moon, topos, horizon_degrees = horizon, radius_degrees = 16.0/60.0)
+            f = almanac.risings_and_settings(self.eph, self.moon, topos, horizon_degrees = horizon, radius_degrees = SUN_MOON_ANGULAR_RADIUS_DEG)
 
             f.step_days = 0.001
 

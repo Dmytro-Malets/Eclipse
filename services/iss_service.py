@@ -4,6 +4,7 @@ from typing import Dict, Any, List
 from database.models import User
 from config.settings import N2YO_API_KEY
 from .location_service import location_service
+from .astro_constants import KM_TO_MILES
 
 logger = logging.getLogger(__name__)
 
@@ -244,7 +245,7 @@ class ISSService:
             message += f"• <b>Status:</b> {pos['status']}\n\n"
 
             km_altitude = pos['sat_altitude_km']
-            miles_altitude = km_altitude * 0.621371
+            miles_altitude = km_altitude * KM_TO_MILES
 
             message += f"ISS is {km_altitude:.0f} km ({miles_altitude:.0f} miles) above Earth\n"
             message += f"<b>Coordinates:</b> {pos['sat_latitude']:.2f}° (lat), {pos['sat_longitude']:.2f}° (lon)\n"
