@@ -61,29 +61,24 @@ async def location_button_handler(message: Message, user: User):
     await message.answer(get_location_prompt(user))
 
 async def location_reply_handler(message: Message, user: User):
-    if (message.reply_to_message and
-            message.reply_to_message.from_user.is_bot and
-            message.reply_to_message.text and
-            "To register new location" in message.reply_to_message.text):
+    # Check if user sent a location pin
+    if message.location:
+        await process_location_by_coordinates(message, user, message.location.latitude, message.location.longitude)
+        return
 
-        # Check if user sent a location pin
-        if message.location:
-            await process_location_by_coordinates(message, user, message.location.latitude, message.location.longitude)
-            return
+    # Check if user sent text
+    if message.text:
+        location_name = message.text.strip()
+        await process_location_by_name(message, user, location_name)
+        return
 
-        # Check if user sent text
-        if message.text:
-            location_name = message.text.strip()
-            await process_location_by_name(message, user, location_name)
-            return
-
-        # User sent something else (photo, sticker, etc.)
-        await message.answer(
-            "❌ <b>Invalid input</b>\n\n"
-            "<b>Please send:</b>\n"
-            "Location name as text, or Telegram location pin\n\n" +
-            get_location_prompt(user)
-        )
+    # User sent something else (photo, sticker, etc.)
+    await message.answer(
+        "❌ <b>Invalid input</b>\n\n"
+        "<b>Please send:</b>\n"
+        "Location name as text, or Telegram location pin\n\n" +
+        get_location_prompt(user)
+    )
 
 async def process_location_by_name(message: Message, user: User, location_name: str):
     processing_msg = await message.answer("🔍 Searching for location...")
@@ -230,6 +225,6 @@ async def location_different_callback(callback: CallbackQuery, user: User):
 def register_location_handlers(dp: Dispatcher):
     dp.message.register(cmd_location, Command("location"))
     dp.message.register(location_button_handler, F.text == "📍 Location")
-    dp.message.register(location_reply_handler, F.reply_to_message)
+    dp.message.register(location_reply_handler, F.reply_to_message.from_user.is_bot, F.reply_to_message.text.contains("To register new location"))
     dp.callback_query.register(location_confirm_callback, F.data.startswith("loc_confirm:"))
     dp.callback_query.register(location_different_callback, F.data == "loc_different")
