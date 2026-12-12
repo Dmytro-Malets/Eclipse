@@ -33,15 +33,19 @@ def get_location_prompt(user: User) -> str:
         f"Place name. Example: <code>{example_city}</code> <b>or</b> Telegram location pin"
     )
 
+async def remember_prompt(msg: Message, user: User):
+    await redis_service.set_location_prompt_owner(msg.chat.id, msg.message_id, user.user_id)
+
 async def cmd_location(message: Message, user: User):
     if any([message.photo, message.video, message.document, message.sticker,
             message.audio, message.voice, message.animation, message.video_note]):
-        await message.answer(
+        sent = await message.answer(
             "❌ <b>Invalid input</b>\n\n"
             "<b>Please send:</b>\n"
             "Location name as text, or use Telegram location pin\n\n" +
             get_location_prompt(user)
         )
+        await remember_prompt(sent, user)
         return
 
     args = message.text.split(maxsplit=1)
@@ -58,9 +62,15 @@ async def cmd_location(message: Message, user: User):
     await process_location_by_name(message, user, location_name)
 
 async def location_button_handler(message: Message, user: User):
-    await message.answer(get_location_prompt(user))
+    sent = await message.answer(get_location_prompt(user))
+    await remember_prompt(sent, user)
 
 async def location_reply_handler(message: Message, user: User):
+    owner_id = await redis_service.get_location_prompt_owner(message.chat.id, message.reply_to_message.message_id)
+    if owner_id is not None and owner_id != user.user_id:
+        await message.reply("❌ This message is not for you! Press 📍 Location to set your own")
+        return
+
     # Check if user sent a location pin
     if message.location:
         await process_location_by_coordinates(message, user, message.location.latitude, message.location.longitude)
@@ -73,12 +83,13 @@ async def location_reply_handler(message: Message, user: User):
         return
 
     # User sent something else (photo, sticker, etc.)
-    await message.answer(
+    sent = await message.answer(
         "❌ <b>Invalid input</b>\n\n"
         "<b>Please send:</b>\n"
         "Location name as text, or Telegram location pin\n\n" +
         get_location_prompt(user)
     )
+    await remember_prompt(sent, user)
 
 async def process_location_by_name(message: Message, user: User, location_name: str):
     processing_msg = await message.answer("🔍 Searching for location...")
@@ -96,6 +107,7 @@ async def process_location_by_name(message: Message, user: User, location_name: 
                     get_location_prompt(user)
             )
             await processing_msg.edit_text(error_and_prompt)
+            await remember_prompt(processing_msg, user)
             return
 
         await show_location_confirmation(message, processing_msg, user, location_data)
@@ -107,6 +119,7 @@ async def process_location_by_name(message: Message, user: User, location_name: 
             "Please try again later or contact support\n\n" +
             get_location_prompt(user)
         )
+        await remember_prompt(processing_msg, user)
 
 async def process_location_by_coordinates(message: Message, user: User, latitude: float, longitude: float):
     processing_msg = await message.answer("📍 Processing location coordinates...")
@@ -120,6 +133,7 @@ async def process_location_by_coordinates(message: Message, user: User, latitude
                     get_location_prompt(user)
             )
             await processing_msg.edit_text(error_and_prompt)
+            await remember_prompt(processing_msg, user)
             return
 
         await show_location_confirmation(message, processing_msg, user, location_data)
@@ -131,6 +145,7 @@ async def process_location_by_coordinates(message: Message, user: User, latitude
             "Please try again later or contact support\n\n" +
             get_location_prompt(user)
         )
+        await remember_prompt(processing_msg, user)
 
 async def show_location_confirmation(message: Message, processing_msg: Message, user: User, location_data: Dict[str, Any]):
     await message.answer_location(latitude=location_data['latitude'], longitude=location_data['longitude'])
@@ -142,7 +157,7 @@ async def show_location_confirmation(message: Message, processing_msg: Message, 
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [
             InlineKeyboardButton(text="✅ Confirm", callback_data=callback_data),
-            InlineKeyboardButton(text="🔄 Change Location", callback_data="loc_different")
+            InlineKeyboardButton(text="🔄 Change Location", callback_data=f"loc_different:{user.user_id}")
         ]
     ])
 
@@ -196,6 +211,7 @@ async def location_confirm_callback(callback: CallbackQuery, user: User):
             await callback.message.edit_text(
                 "⌛️ <b>Location data expired</b>\n\n" + get_location_prompt(user), reply_markup=None
             )
+            await remember_prompt(callback.message, user)
             await callback.answer("Please enter your location again", show_alert=True)
             return
 
@@ -216,10 +232,18 @@ async def location_confirm_callback(callback: CallbackQuery, user: User):
     except Exception as e:
         logger.error(f"Error confirming location: {e}")
         await callback.message.edit_text("❌ <b>Error occurred</b>\n\n" + get_location_prompt(user), reply_markup=None)
+        await remember_prompt(callback.message, user)
         await callback.answer("❌ Error occurred, please try again", show_alert=True)
 
 async def location_different_callback(callback: CallbackQuery, user: User):
-    await callback.message.edit_text(get_location_prompt(user))
+    callback_user_id = int(callback.data.split(':')[1])
+
+    if callback_user_id != user.user_id:
+        await callback.answer("❌ This button is not for you!", show_alert=True)
+        return
+
+    edited = await callback.message.edit_text(get_location_prompt(user))
+    await remember_prompt(edited, user)
     await callback.answer()
 
 def register_location_handlers(dp: Dispatcher):
@@ -227,4 +251,4 @@ def register_location_handlers(dp: Dispatcher):
     dp.message.register(location_button_handler, F.text == "📍 Location")
     dp.message.register(location_reply_handler, F.reply_to_message.from_user.is_bot, F.reply_to_message.text.contains("To register new location"))
     dp.callback_query.register(location_confirm_callback, F.data.startswith("loc_confirm:"))
-    dp.callback_query.register(location_different_callback, F.data == "loc_different")
+    dp.callback_query.register(location_different_callback, F.data.startswith("loc_different:"))

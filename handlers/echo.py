@@ -1,5 +1,6 @@
 from aiogram import Dispatcher
 from aiogram.types import Message
+from keyboards.reply import main_menu_keyboard
 from database.models import User
 
 async def echo_handler(message: Message, user: User):
@@ -24,7 +25,7 @@ async def echo_handler(message: Message, user: User):
     if not user.has_location:
         help_text += "\n<i>💡 Set your location to unlock most features</i>"
 
-    await message.answer(help_text)
+    await message.answer(help_text, reply_markup=main_menu_keyboard())
 
 def register_echo_handlers(dp: Dispatcher):
     dp.message.register(echo_handler)

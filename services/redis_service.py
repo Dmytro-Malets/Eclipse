@@ -58,6 +58,22 @@ class RedisService:
         except Exception as e:
             logger.error(f"❌ Error deleting temp location: {e}")
 
+    async def set_location_prompt_owner(self, chat_id: int, message_id: int, user_id: int, expire_seconds: int = 259200):
+        try:
+            key = f"loc_prompt:{chat_id}:{message_id}"
+            await self.redis.setex(key, expire_seconds, user_id)
+        except Exception as e:
+            logger.error(f"❌ Error storing location prompt owner: {e}")
+
+    async def get_location_prompt_owner(self, chat_id: int, message_id: int) -> int | None:
+        try:
+            key = f"loc_prompt:{chat_id}:{message_id}"
+            value = await self.redis.get(key)
+            return int(value) if value else None
+        except Exception as e:
+            logger.error(f"❌ Error getting location prompt owner: {e}")
+            return None
+
     async def set_iss_messages(self, user_id: int, chat_id: int, location_message_id: int, text_message_id: int):
         try:
             key = f"iss_messages:{user_id}:{chat_id}"

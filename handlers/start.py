@@ -53,7 +53,7 @@ async def cmd_help(message: Message, user: User):
     if not user.has_location:
         help_text += "\n<i>💡 Set your location to unlock most features</i>"
 
-    await message.answer(help_text)
+    await message.answer(help_text, reply_markup=main_menu_keyboard())
 
 async def set_commands(bot: Bot):
     commands = [
