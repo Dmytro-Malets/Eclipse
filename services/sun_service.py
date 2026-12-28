@@ -45,7 +45,7 @@ class SunService:
             # Determine the start and end of the 24-hour search range, localized to the user's timezone
             start_time_of_day = datetime.combine(target_date, time(0, 0))
             start_datetime_local = tz.localize(start_time_of_day)
-            end_datetime_local = start_datetime_local + timedelta(days=1)
+            end_datetime_local = tz.localize(datetime.combine(target_date + timedelta(days=1), time(0, 0)))
 
             t0 = self.ts.from_datetime(start_datetime_local.astimezone(utc))
             t1 = self.ts.from_datetime(end_datetime_local.astimezone(utc))

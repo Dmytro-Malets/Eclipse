@@ -144,7 +144,7 @@ class MoonService:
             tz = pytz.timezone(user.timezone)
             topos = wgs84.latlon(user.latitude, user.longitude) # noqa
             start_datetime = tz.localize(datetime.combine(target_date, time(0, 0)))
-            end_datetime = start_datetime + timedelta(days=1)
+            end_datetime = tz.localize(datetime.combine(target_date + timedelta(days=1), time(0, 0)))
 
             # Convert to UTC for skyfield
             start_utc = start_datetime.astimezone(utc)
@@ -220,7 +220,7 @@ class MoonService:
         try:
             # Get 24-hour time range for the target date
             start_datetime_local = tz.localize(datetime.combine(target_date, time(0, 0)))
-            end_datetime_local = start_datetime_local + timedelta(days=1)
+            end_datetime_local = tz.localize(datetime.combine(target_date + timedelta(days=1), time(0, 0)))
 
             # Convert to skyfield time directly from UTC-converted date times
             t0 = self.ts.from_datetime(start_datetime_local.astimezone(utc))
@@ -412,7 +412,7 @@ class MoonService:
             topos = wgs84.latlon(user.latitude, user.longitude) # noqa
 
             start_datetime = tz.localize(datetime.combine(target_date, time(0, 0)))
-            end_datetime = start_datetime + timedelta(days=1)
+            end_datetime = tz.localize(datetime.combine(target_date + timedelta(days=1), time(0, 0)))
 
             start_utc = start_datetime.astimezone(utc)
             end_utc = end_datetime.astimezone(utc)
@@ -446,24 +446,11 @@ class MoonService:
             # Sort by time
             events_list.sort(key=lambda x: x['datetime'])
 
-            moonrise_time = None
-            moonset_time = None
-
-            for event_data in events_list:
-                if event_data['type'] == 'rise' and moonrise_time is None:
-                    moonrise_time = event_data['time']
-                elif event_data['type'] == 'set' and moonset_time is None:
-                    moonset_time = event_data['time']
-
-            return {
-                'moonrise': moonrise_time.strftime('%H:%M:%S') if moonrise_time else None,
-                'moonset': moonset_time.strftime('%H:%M:%S') if moonset_time else None,
-                'events_order': [e['type'] for e in events_list]  # ['set', 'rise'] or ['rise', 'set']
-            }
+            return {'events': [(e['type'], e['time'].strftime('%H:%M:%S')) for e in events_list]}
 
         except Exception as e:
             logger.error(f"Error calculating moonrise/moonset: {e}")
-            return {'moonrise': None, 'moonset': None, 'events_order': []}
+            return {'events': []}
 
     def _calculate_bright_limb_position_angle(self, target_datetime: datetime) -> float:
         try:
@@ -623,17 +610,16 @@ class MoonService:
         else:
             message += f"\n<b>Time:</b> {moon_data['time']} (no transit on this day)\n\n"
 
-        events_order = moonrise_moonset.get('events_order', [])
+        events = moonrise_moonset.get('events', [])
 
-        for event_type in events_order:
-            if event_type == 'rise' and moonrise_moonset.get('moonrise'):
-                message += f"<b>Moonrise:</b> {moonrise_moonset['moonrise']}\n"
-            elif event_type == 'set' and moonrise_moonset.get('moonset'):
-                message += f"<b>Moonset:</b> {moonrise_moonset['moonset']}\n"
+        for event_type, event_time in events:
+            label = "Moonrise" if event_type == 'rise' else "Moonset"
+            message += f"<b>{label}:</b> {event_time}\n"
 
-        if not moonrise_moonset.get('moonrise') and 'rise' not in events_order:
+        event_types = [event_type for event_type, _ in events]
+        if 'rise' not in event_types:
             message += "<b>Moonrise:</b> —\n"
-        if not moonrise_moonset.get('moonset') and 'set' not in events_order:
+        if 'set' not in event_types:
             message += "<b>Moonset:</b> —\n"
 
         message += "\n"
