@@ -51,9 +51,7 @@ class SunService:
             t1 = self.ts.from_datetime(end_datetime_local.astimezone(utc))
 
             # Get sunrise and sunset
-            rise_set_data = self._calculate_sun_rise_set(topos, t0, t1, tz)
-            sunrise = rise_set_data['sunrise']
-            sunset = rise_set_data['sunset']
+            events = self._calculate_sun_rise_set(topos, t0, t1, tz)
 
             # Get a solar noon
             solar_noon_dt = self._calculate_solar_noon(topos, t0, t1, tz)
@@ -79,56 +77,36 @@ class SunService:
             day_length_formatted = None
             sun_status = None
 
-            if sunrise and sunset:
-                if sunrise < sunset:
-                    day_length = sunset - sunrise
-                    day_length_formatted = self._format_duration(day_length)
-                    if target_date == user_today:
-                        sun_status = self._determine_sun_status(now, {'sunrise': sunrise, 'sunset': sunset})
+            if events or noon_pos:
+                # Was the Sun up at the start of the day
+                is_up = events[0][0] == 'set' if events else noon_pos['is_up']
+                daylight = timedelta()
+                cursor = start_datetime_local
+
+                for event_type, event_time in events:
+                    if is_up:
+                        daylight += event_time - cursor
+                    cursor = event_time
+                    is_up = event_type == 'rise'
+
+                if is_up:
+                    daylight += end_datetime_local - cursor
+
+                if not events and is_up:
+                    day_length_formatted = "24h"
                 else:
-                    day_part1 = sunset - start_datetime_local
-                    day_part2 = end_datetime_local - sunrise
-                    total_daylight = day_part1 + day_part2
-                    day_length_formatted = self._format_duration(total_daylight)
-
-                    if target_date == user_today:
-                        if now < sunset:
-                            sun_status = f"<b>Sun sets in:</b> {self._format_time_until(sunset - now)}"
-                        elif now < sunrise:
-                            sun_status = f"<b>Sun rises in:</b> {self._format_time_until(sunrise - now)}"
-                        else:
-                            sun_status = "<b>Sun is up</b>"
-
-            elif not sunrise and not sunset:
-                if noon_pos:
-                    if noon_pos['is_up']:
-                        day_length_formatted = "24h"
-                        if target_date == user_today:
-                            sun_status = "<b>Sun is up (Polar Day)</b>"
-                    else:
-                        day_length_formatted = "0s"
-                        if target_date == user_today:
-                            sun_status = "<b>Sun is down (Polar Night)</b>"
-
-            elif not sunrise and sunset:
-                day_length = sunset - start_datetime_local
-                day_length_formatted = self._format_duration(day_length)
+                    day_length_formatted = self._format_duration(daylight)
 
                 if target_date == user_today:
-                    if now < sunset:
-                        sun_status = f"<b>Sun sets in:</b> {self._format_time_until(sunset - now)}"
-                    else:
-                        sun_status = "<b>Sun has set</b>"
+                    next_event = next((e for e in events if e[1] > now), None)
 
-            elif sunrise and not sunset:
-                day_length = end_datetime_local - sunrise
-                day_length_formatted = self._format_duration(day_length)
-
-                if target_date == user_today:
-                    if now < sunrise:
-                        sun_status = f"<b>Sun rises in:</b> {self._format_time_until(sunrise - now)}"
+                    if next_event:
+                        action = "rises" if next_event[0] == 'rise' else "sets"
+                        sun_status = f"<b>Sun {action} in:</b> {self._format_time_until(next_event[1] - now)}"
+                    elif not events:
+                        sun_status = "<b>Sun is up (Polar Day)</b>" if is_up else "<b>Sun is down (Polar Night)</b>"
                     else:
-                        sun_status = "<b>Sun is up</b>"
+                        sun_status = "<b>Sun is up</b>" if is_up else "<b>Sun has set</b>"
 
             result = {
                 'location': {
@@ -138,8 +116,7 @@ class SunService:
                 },
                 'date': target_date.strftime('%Y-%m-%d'),
                 'date_formatted': target_date.strftime('%A, %B %d, %Y'),
-                'sunrise': sunrise.strftime('%H:%M:%S') if sunrise else None,
-                'sunset': sunset.strftime('%H:%M:%S') if sunset else None,
+                'events': [(event_type, event_time.strftime('%H:%M:%S')) for event_type, event_time in events],
                 'solar_noon': solar_noon_dt_display.strftime('%H:%M:%S') if solar_noon_dt_display else None,
                 'day_length': day_length_formatted,
                 'sun_status': sun_status,
@@ -158,7 +135,7 @@ class SunService:
             logger.error(f"Error calculating sun times for user {user.user_id}: {e}", exc_info=True)
             return None
 
-    def _calculate_sun_rise_set(self, topos, t0, t1, tz: pytz.tzinfo.BaseTzInfo) -> Dict[str, datetime | None]:
+    def _calculate_sun_rise_set(self, topos, t0, t1, tz: pytz.tzinfo.BaseTzInfo) -> list:
         try:
             # Get weather conditions for refraction calculation
             conditions_def = get_temp_pressure_conditions(None)
@@ -172,21 +149,15 @@ class SunService:
 
             times, events = almanac.find_discrete(t0, t1, f)
 
-            sunrise_time = None
-            sunset_time = None
-
-            for time_obj, event in zip(times, events):
-                time_local = round_to_second(time_obj.utc_datetime().replace(tzinfo=utc).astimezone(tz))
-                if event == 1 and sunrise_time is None:  # 1 = Rise
-                    sunrise_time = time_local
-                elif event == 0 and sunset_time is None:  # 0 = Set
-                    sunset_time = time_local
-
-            return {'sunrise': sunrise_time, 'sunset': sunset_time}
+            return [
+                ('rise' if event == 1 else 'set',
+                 round_to_second(time_obj.utc_datetime().replace(tzinfo=utc).astimezone(tz)))
+                for time_obj, event in zip(times, events)
+            ]
 
         except Exception as e:
             logger.error(f"Error calculating sun rise/set: {e}")
-            return {'sunrise': None, 'sunset': None}
+            return []
 
     def _calculate_solar_noon(self, topos, t0, t1, tz: pytz.tzinfo.BaseTzInfo) -> datetime | None:
         try:
@@ -270,19 +241,6 @@ class SunService:
         return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
 
     @staticmethod
-    def _determine_sun_status(now: datetime, sun_times: Dict[str, datetime]) -> str:
-        if now < sun_times['sunrise']:
-            time_to_sunrise = sun_times['sunrise'] - now
-            formatted_time = SunService._format_time_until(time_to_sunrise)
-            return f"<b>Sun rises in:</b> {formatted_time}"
-        elif now < sun_times['sunset']:
-            time_to_sunset = sun_times['sunset'] - now
-            formatted_time = SunService._format_time_until(time_to_sunset)
-            return f"<b>Sun sets in:</b> {formatted_time}"
-        else:
-            return "<b>Sun has set</b>"
-
-    @staticmethod
     def format_sun_info_message(sun_data: Dict[str, Any]) -> str:
         location_info = sun_data['location']
 
@@ -295,8 +253,18 @@ class SunService:
         else:
             message += f"\n"
 
-        message += f"🌅 <b>Sunrise:</b> {safe(sun_data.get('sunrise'))}\n"
-        message += f"🌇 <b>Sunset:</b> {safe(sun_data.get('sunset'))}\n"
+        events = sun_data['events']
+
+        for event_type, event_time in events:
+            label = "🌅 <b>Sunrise:</b>" if event_type == 'rise' else "🌇 <b>Sunset:</b>"
+            message += f"{label} {event_time}\n"
+
+        event_types = [event_type for event_type, _ in events]
+        if 'rise' not in event_types:
+            message += "🌅 <b>Sunrise:</b> —\n"
+        if 'set' not in event_types:
+            message += "🌇 <b>Sunset:</b> —\n"
+
         message += f"☀️ <b>Solar Noon:</b> {safe(sun_data.get('solar_noon'))}\n"
         message += f"⏱ <b>Day Length:</b> {safe(sun_data.get('day_length'))}"
 
